@@ -1,0 +1,977 @@
+// ============================================================
+// FAAAAI CHAT — Cloudflare Worker (Full Version)
+// Версия для GitHub + VS Code
+// ============================================================
+
+// ⚠️ ВАЖНО: Вставь свой ключ от Groq ниже внутри кавычек!
+// Пример: const GROQ_API_KEY = "gsk_xYz123...";
+const GROQ_API_KEY = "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"; 
+
+// Если ключ не вставлен, воркер выдаст ошибку при запуске
+if (!GROQ_API_KEY || GROQ_API_KEY.includes("ВСТАВЬ")) {
+  console.error("ОШИБКА: Ключ Groq не настроен! Отредактируй worker.js");
+}
+
+const HTML_PAGE = `<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FAAAI Chat</title>
+<style>
+/* === БАЗОВЫЕ СТИЛИ И ПЕРЕМЕННЫЕ === */
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg-primary: #111116;
+  --bg-secondary: #1a1a22;
+  --bg-sidebar: #0d0d12;
+  --text-primary: #ffffff;
+  --text-secondary: #9a9aa8;
+  --accent: #4a7dff;
+  --accent-red: #e94560;
+  --user-msg: #23304a;
+  --ai-msg: #1c1c26;
+  --border: #2a2a3a;
+  --input-bg: #1c1c26;
+}
+
+body.light-theme {
+  --bg-primary: #f5f5f7;
+  --bg-secondary: #ffffff;
+  --bg-sidebar: #e9e9ee;
+  --text-primary: #16161e;
+  --text-secondary: #666677;
+  --user-msg: #d6e6ff;
+  --ai-msg: #ffffff;
+  --border: #d8d8e0;
+  --input-bg: #ffffff;
+}
+
+body {
+  font-family: 'Segoe UI', Tahoma, sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  height: 100vh;
+  height: 100dvh; /* Для мобильных браузеров */
+  display: flex;
+  overflow: hidden;
+}
+
+/* === ЗАСТАВКА (SPLASH SCREEN) === */
+#splash {
+  position: fixed;
+  inset: 0;
+  background: #17171a;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.8s ease;
+}
+
+#splash.hide {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.splash-text {
+  font-family: Georgia, serif;
+  font-size: 84px;
+  font-weight: bold;
+  color: #f2f2f2;
+  letter-spacing: 4px;
+  display: flex;
+}
+
+.splash-text span {
+  opacity: 0;
+  transform: translateY(30px);
+  animation: letterIn 0.6s forwards;
+}
+
+.splash-text span:nth-child(1) { animation-delay: 0.1s; }
+.splash-text span:nth-child(2) { animation-delay: 0.3s; }
+.splash-text span:nth-child(3) { animation-delay: 0.5s; }
+.splash-text span:nth-child(4) { animation-delay: 0.7s; }
+.splash-text span:nth-child(5) { animation-delay: 0.9s; }
+
+@keyframes letterIn {
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* === БОКОВАЯ ПАНЕЛЬ (SIDEBAR) === */
+.sidebar {
+  width: 280px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  transition: transform 0.3s ease;
+  z-index: 100;
+  flex-shrink: 0;
+}
+
+.sidebar-header {
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-header h2 { font-size: 17px; }
+
+.new-chat-btn {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  padding: 8px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.chat-history {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px;
+}
+
+.chat-item {
+  padding: 12px 14px;
+  border-radius: 10px;
+  cursor: pointer;
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-item:hover { background: var(--bg-secondary); }
+.chat-item.active { background: var(--bg-secondary); color: var(--text-primary); }
+
+/* === ОСНОВНОЙ КОНТЕНТ === */
+.main-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.header {
+  padding: 14px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.header-left { display: flex; align-items: center; gap: 12px; }
+
+.menu-btn {
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 22px;
+  cursor: pointer;
+  display: none; /* Скрыто на ПК */
+}
+
+.header-title { font-size: 17px; font-weight: 600; }
+
+.icon-btn {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* === ОБЛАСТЬ ЧАТА === */
+.chat-area {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.message {
+  max-width: 78%;
+  padding: 12px 16px;
+  border-radius: 16px;
+  font-size: 15px;
+  line-height: 1.55;
+  animation: fadeIn 0.3s ease;
+  word-wrap: break-word;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.message.user {
+  align-self: flex-end;
+  background: var(--user-msg);
+  border-bottom-right-radius: 4px;
+}
+
+.message.ai {
+  align-self: flex-start;
+  background: var(--ai-msg);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+
+.message img {
+  max-width: 220px;
+  max-height: 220px;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  display: block;
+}
+
+.message .role {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.typing-indicator {
+  align-self: flex-start;
+  margin: 0 20px;
+  padding: 14px 18px;
+  background: var(--ai-msg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  display: none;
+}
+
+.typing-indicator span {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  margin: 0 2px;
+  animation: bounce 1.4s infinite ease-in-out;
+}
+
+.typing-indicator span:nth-child(1) { animation-delay: -0.32s; }
+.typing-indicator span:nth-child(2) { animation-delay: -0.16s; }
+
+@keyframes bounce {
+  0%, 80%, 100% { transform: scale(0); }
+  40% { transform: scale(1); }
+}
+
+/* === ПОЛЕ ВВОДА === */
+.input-area {
+  padding: 14px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-secondary);
+}
+
+.image-preview {
+  display: none;
+  position: relative;
+  width: fit-content;
+  margin-bottom: 8px;
+}
+
+.image-preview img {
+  max-height: 80px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+}
+
+.image-preview .remove-img {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  background: var(--accent-red);
+  color: #fff;
+  border: none;
+  border-radius: 50%;
+  width: 20px;
+  height: 20px;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+.input-container {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 6px 10px;
+}
+
+.attach-btn {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 20px;
+  cursor: pointer;
+  padding: 8px;
+}
+
+#messageInput {
+  flex: 1;
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 15px;
+  resize: none;
+  max-height: 120px;
+  min-height: 24px;
+  outline: none;
+  font-family: inherit;
+  padding: 8px 0;
+}
+
+.send-btn {
+  background: var(--accent);
+  color: #fff;
+  border: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.send-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* === МОДАЛЬНОЕ ОКНО НАСТРОЕК === */
+.modal-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.65);
+  z-index: 1000;
+  align-items: center;
+  justify-content: center;
+}
+
+.modal-overlay.show { display: flex; }
+
+.modal {
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  width: 92%;
+  max-width: 420px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 24px;
+  animation: slideUp 0.3s ease;
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(30px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 22px;
+}
+
+.close-modal {
+  background: none;
+  border: none;
+  color: var(--text-primary);
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.setting-group { margin-bottom: 18px; }
+.setting-group > label { display: block; font-size: 13px; color: var(--text-secondary); margin-bottom: 8px; }
+
+.toggle-group {
+  display: flex;
+  background: var(--bg-primary);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.toggle-group button {
+  flex: 1;
+  padding: 12px;
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  font-size: 15px;
+}
+
+.toggle-group button.active {
+  background: var(--accent);
+  color: #fff;
+  border-radius: 10px;
+}
+
+.profile-section {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg-primary);
+  border-radius: 12px;
+  margin-bottom: 18px;
+}
+
+.profile-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #1f8a99;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.modal-btn {
+  width: 100%;
+  padding: 14px;
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  border: none;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.modal-btn.danger { color: var(--accent-red); }
+
+/* === АДАПТИВ ДЛЯ ТЕЛЕФОНОВ === */
+@media (max-width: 768px) {
+  .sidebar {
+    position: fixed;
+    left: 0; top: 0; height: 100%;
+    transform: translateX(-100%);
+  }
+  .sidebar.open { transform: translateX(0); }
+  .menu-btn { display: block; }
+  .message { max-width: 92%; }
+  .splash-text { font-size: 56px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ЗАСТАВКА -->
+<div id="splash">
+  <div class="splash-text">
+    <span>F</span><span>A</span><span>A</span><span>A</span><span>I</span>
+  </div>
+</div>
+
+<!-- БОКОВАЯ ПАНЕЛЬ -->
+<aside class="sidebar" id="sidebar">
+  <div class="sidebar-header">
+    <h2>💬 Чаты</h2>
+    <button class="new-chat-btn" onclick="newChat()">+ Новый</button>
+  </div>
+  <div class="chat-history" id="chatHistory"></div>
+</aside>
+
+<!-- ГЛАВНЫЙ ЭКРАН -->
+<div class="main-content">
+  <header class="header">
+    <div class="header-left">
+      <button class="menu-btn" onclick="toggleSidebar()">☰</button>
+      <span class="header-title">FAAAI Chat</span>
+    </div>
+    <button class="icon-btn" onclick="openSettings()">⚙️</button>
+  </header>
+
+  <div class="chat-area" id="chatArea"></div>
+
+  <div class="typing-indicator" id="typingIndicator">
+    <span></span><span></span><span></span>
+  </div>
+
+  <div class="input-area">
+    <div class="image-preview" id="imagePreview">
+      <img id="previewImg" src="" alt="preview">
+      <button class="remove-img" onclick="removeImage()">✕</button>
+    </div>
+    <div class="input-container">
+      <button class="attach-btn" onclick="document.getElementById('imageInput').click()">📎</button>
+      <input type="file" id="imageInput" accept="image/*" style="display:none" onchange="handleImage(event)">
+      <textarea id="messageInput" placeholder="Напиши сообщение..." rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+      <button class="send-btn" id="sendBtn" onclick="sendMessage()">➤</button>
+    </div>
+  </div>
+</div>
+
+<!-- НАСТРОЙКИ -->
+<div class="modal-overlay" id="settingsModal">
+  <div class="modal">
+    <div class="modal-header">
+      <h2>Настройки</h2>
+      <button class="close-modal" onclick="closeSettings()">✕</button>
+    </div>
+    
+    <div class="setting-group">
+      <label>Тема</label>
+      <div class="toggle-group">
+        <button id="themeDark" onclick="setTheme('dark')">Тёмная</button>
+        <button id="themeLight" onclick="setTheme('light')">Светлая</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label>Язык</label>
+      <div class="toggle-group">
+        <button id="langRu" onclick="setLang('ru')">Русский</button>
+        <button id="langEn" onclick="setLang('en')">English</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label>Профиль</label>
+      <div class="profile-section">
+        <div class="profile-avatar">Y</div>
+        <div class="profile-info">
+          <h3>Yozmx</h3>
+          <p>Добавьте описание</p>
+        </div>
+      </div>
+    </div>
+
+    <button class="modal-btn" onclick="logout()">Выйти</button>
+    <button class="modal-btn danger" onclick="clearChat()">Очистить этот чат</button>
+  </div>
+</div>
+
+<script>
+// === ЛОГИКА ПРИЛОЖЕНИЯ ===
+
+var currentChatId = null;
+var chats = {};
+var currentImage = null;
+var settings = { theme: 'dark', lang: 'ru' };
+
+// Загрузка данных из памяти браузера
+try { chats = JSON.parse(localStorage.getItem('faaai_chats') || '{}'); } catch(e) {}
+try { settings = JSON.parse(localStorage.getItem('faaai_settings') || '{"theme":"dark","lang":"ru"}'); } catch(e) {}
+
+applySettings();
+renderChatHistory();
+
+if (Object.keys(chats).length === 0) {
+  newChat();
+} else {
+  loadChat(Object.keys(chats)[Object.keys(chats).length - 1]);
+}
+
+// Скрываем заставку через 2.5 секунды
+setTimeout(() => document.getElementById('splash').classList.add('hide'), 2500);
+
+// ОТПРАВКА СООБЩЕНИЯ
+function sendMessage() {
+  var input = document.getElementById('messageInput');
+  var text = input.value.trim();
+  
+  if (!text && !currentImage) return;
+
+  var sendBtn = document.getElementById('sendBtn');
+  var typing = document.getElementById('typingIndicator');
+
+  // Формируем HTML сообщения пользователя
+  var userHtml = '<div class="role">Вы</div>';
+  if (currentImage) userHtml += '<img src="' + currentImage + '" alt="img">';
+  if (text) userHtml += escapeHtml(text).replace(/\\n/g, '<br>');
+  
+  addMessage('user', userHtml);
+  saveMessageToChat('user', text, currentImage);
+
+  var imageToSend = currentImage;
+  input.value = '';
+  input.style.height = 'auto';
+  removeImage();
+  
+  sendBtn.disabled = true;
+  typing.style.display = 'block';
+  scrollBottom();
+  
+  // Отправляем запрос на наш бэкенд
+  fetch('/api/chat', { 
+    method: 'POST', 
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ 
+      message: text, 
+      image: imageToSend, 
+      chatHistory: (chats[currentChatId] && chats[currentChatId].messages) || [], 
+      lang: settings.lang 
+    })
+  })
+  .then(r => r.json())
+  .then(data => {
+    typing.style.display = 'none';
+    sendBtn.disabled = false;
+    
+    var reply = data.reply || ('❌ Ошибка: ' + (data.error || 'неизвестно'));
+    addMessage('ai', '<div class="role">FAAAI</div>' + escapeHtml(reply).replace(/\\n/g, '<br>'));
+    saveMessageToChat('ai', reply, null);
+  })
+  .catch(err => {
+    typing.style.display = 'none';
+    sendBtn.disabled = false;
+    addMessage('ai', '<div class="role">FAAAI</div>❌ Ошибка соединения: ' + err.message);
+  });
+}
+
+// ДОБАВЛЕНИЕ СООБЩЕНИЯ НА ЭКРАН
+function addMessage(role, html) {
+  var c = document.getElementById('chatArea');
+  var d = document.createElement('div');
+  d.className = 'message ' + role;
+  d.innerHTML = html;
+  c.appendChild(d);
+  scrollBottom();
+}
+
+function scrollBottom() {
+  var c = document.getElementById('chatArea');
+  c.scrollTop = c.scrollHeight;
+}
+
+// ЗАЩИТА ОТ XSS (экранирование спецсимволов)
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+function welcomeHtml() {
+  if (settings.lang === 'en') {
+    return '<div class="message ai"><div class="role">FAAAI</div>Hi! I am FAAAAI. Ask me anything or send a picture. 🤖</div>';
+  }
+  return '<div class="message ai"><div class="role">FAAAI</div>Привет! Я FAAAAI. Задай мне вопрос или отправь картинку для анализа. 🤖</div>';
+}
+
+// СОХРАНЕНИЕ ИСТОРИИ
+function saveMessageToChat(role, text, image) {
+  if (!chats[currentChatId]) {
+    chats[currentChatId] = { title: text || 'Новый чат', messages: [] };
+  }
+  
+  chats[currentChatId].messages.push({ role, text, image });
+  
+  if (chats[currentChatId].messages.length === 1 && text) {
+    chats[currentChatId].title = text.substring(0, 40);
+  }
+  
+  try {
+    localStorage.setItem('faaai_chats', JSON.stringify(chats));
+  } catch(e) {
+    // Если память переполнена, удаляем картинки из истории
+    Object.keys(chats).forEach(id => chats[id].messages.forEach(m => m.image = null));
+    try { localStorage.setItem('faaai_chats', JSON.stringify(chats)); } catch(e2) {}
+  }
+  
+  renderChatHistory();
+}
+
+// УПРАВЛЕНИЕ ЧАТАМИ
+function newChat() {
+  var id = 'chat_' + Date.now();
+  chats[id] = { title: 'Новый чат', messages: [] };
+  currentChatId = id;
+  
+  try { localStorage.setItem('faaai_chats', JSON.stringify(chats)); } catch(e) {}
+  
+  renderChatHistory();
+  document.getElementById('chatArea').innerHTML = welcomeHtml();
+  closeSidebar();
+}
+
+function loadChat(id) {
+  currentChatId = id;
+  var chat = chats[id];
+  if (!chat) return;
+  
+  var c = document.getElementById('chatArea');
+  c.innerHTML = '';
+  
+  if (chat.messages.length === 0) {
+    c.innerHTML = welcomeHtml();
+  } else {
+    chat.messages.forEach(msg => {
+      var h = '<div class="role">' + (msg.role === 'user' ? 'Вы' : 'FAAAI') + '</div>';
+      if (msg.image) h += '<img src="' + msg.image + '" alt="img">';
+      if (msg.text) h += escapeHtml(msg.text).replace(/\\n/g, '<br>');
+      addMessage(msg.role, h);
+    });
+  }
+  
+  renderChatHistory();
+  closeSidebar();
+}
+
+function renderChatHistory() {
+  var c = document.getElementById('chatHistory');
+  c.innerHTML = '';
+  
+  Object.keys(chats).reverse().forEach(id => {
+    var d = document.createElement('div');
+    d.className = 'chat-item' + (id === currentChatId ? ' active' : '');
+    d.textContent = chats[id].title;
+    d.onclick = () => loadChat(id);
+    c.appendChild(d);
+  });
+}
+
+// РАБОТА С КАРТИНКАМИ (СЖАТИЕ)
+function handleImage(event) {
+  var f = event.target.files[0];
+  if (!f) return;
+  
+  var r = new FileReader();
+  r.onload = e => compressImage(e.target.result, c => {
+    currentImage = c;
+    document.getElementById('previewImg').src = c;
+    document.getElementById('imagePreview').style.display = 'block';
+  });
+  r.readAsDataURL(f);
+}
+
+function compressImage(dataUrl, cb) {
+  var i = new Image();
+  i.onload = () => {
+    var mx = 700; // Максимальный размер
+    var w = i.width, h = i.height;
+    
+    if (w > mx || h > mx) {
+      if (w > h) { h = Math.round(h * mx / w); w = mx; }
+      else { w = Math.round(w * mx / h); h = mx; }
+    }
+    
+    var cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    cv.getContext('2d').drawImage(i, 0, 0, w, h);
+    cb(cv.toDataURL('image/jpeg', 0.7)); // Сжимаем в JPEG качество 70%
+  };
+  i.src = dataUrl;
+}
+
+function removeImage() {
+  currentImage = null;
+  document.getElementById('imagePreview').style.display = 'none';
+  document.getElementById('imageInput').value = '';
+}
+
+// НАСТРОЙКИ ИНТЕРФЕЙСА
+function openSettings() { document.getElementById('settingsModal').classList.add('show'); }
+function closeSettings() { document.getElementById('settingsModal').classList.remove('show'); }
+
+function setTheme(t) {
+  settings.theme = t;
+  localStorage.setItem('faaai_settings', JSON.stringify(settings));
+  applySettings();
+}
+
+function setLang(l) {
+  settings.lang = l;
+  localStorage.setItem('faaai_settings', JSON.stringify(settings));
+  applySettings();
+}
+
+function applySettings() {
+  if (settings.theme === 'light') {
+    document.body.classList.add('light-theme');
+    document.getElementById('themeLight').classList.add('active');
+    document.getElementById('themeDark').classList.remove('active');
+  } else {
+    document.body.classList.remove('light-theme');
+    document.getElementById('themeDark').classList.add('active');
+    document.getElementById('themeLight').classList.remove('active');
+  }
+  
+  if (settings.lang === 'en') {
+    document.getElementById('langEn').classList.add('active');
+    document.getElementById('langRu').classList.remove('active');
+  } else {
+    document.getElementById('langRu').classList.add('active');
+    document.getElementById('langEn').classList.remove('active');
+  }
+}
+
+function logout() {
+  closeSettings();
+  var s = document.getElementById('splash');
+  s.classList.remove('hide');
+  setTimeout(() => s.classList.add('hide'), 2500);
+}
+
+function clearChat() {
+  if (currentChatId && chats[currentChatId]) {
+    chats[currentChatId].messages = [];
+    try { localStorage.setItem('faaai_chats', JSON.stringify(chats)); } catch(e) {}
+    loadChat(currentChatId);
+    closeSettings();
+  }
+}
+
+// МЕЛОЧИ
+function handleKey(e) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+}
+
+function autoResize(el) {
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight, 120) + 'px';
+}
+
+function toggleSidebar() { document.getElementById('sidebar').classList.toggle('open'); }
+function closeSidebar() { document.getElementById('sidebar').classList.remove('open'); }
+
+document.getElementById('settingsModal').addEventListener('click', e => {
+  if (e.target === this) closeSettings();
+});
+</script>
+</body>
+</html>`;
+
+// ============================================================
+// CLOUDFLARE WORKER — БЭКЕНД (Groq API)
+// ============================================================
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // 1. Отдаём HTML интерфейс
+    if (url.pathname === '/' || url.pathname === '/index.html') {
+      return new Response(HTML_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+    }
+
+    // 2. Обрабатываем запросы к чату
+    if (url.pathname === '/api/chat' && request.method === 'POST') {
+      try {
+        const { message, image, chatHistory, lang } = await request.json();
+        
+        // Проверяем наличие картинок
+        const hasImage = !!(image && image.startsWith('data:image'));
+        const historyHasImage = (chatHistory || []).some(m => m.image && m.image.startsWith('data:image'));
+        const needVision = hasImage || historyHasImage;
+
+        // Выбираем модель: Llama 4 Scout (для картинок) или Llama 3.3 (для текста)
+        const model = needVision 
+          ? 'meta-llama/llama-4-scout-17b-16e-instruct' 
+          : 'llama-3.3-70b-versatile';
+
+        const systemPrompt = lang === 'en'
+          ? 'You are FAAAAI, a friendly AI assistant. Answer concisely in English.'
+          : 'Ты — FAAAAI, дружелюбный ИИ-ассистент. Отвечай кратко и по делу на русском языке.';
+
+        const messages = [{ role: 'system', content: systemPrompt }];
+
+        // Добавляем историю сообщений
+        (chatHistory || []).forEach(m => {
+          if (m.role === 'user') {
+            if (needVision && m.image && m.image.startsWith('data:image')) {
+              messages.push({ 
+                role: 'user', 
+                content: [
+                  { type: 'text', text: m.text || 'Опиши эту картинку' }, 
+                  { type: 'image_url', image_url: { url: m.image } } 
+                ] 
+              });
+            } else if (m.text) { 
+              messages.push({ role: 'user', content: m.text }); 
+            }
+          } else if (m.text) { 
+            messages.push({ role: 'assistant', content: m.text }); 
+          }
+        });
+
+        // Добавляем текущее сообщение
+        if (hasImage) {
+          messages.push({ 
+            role: 'user', 
+            content: [
+              { type: 'text', text: message || 'Опиши эту картинку' }, 
+              { type: 'image_url', image_url: { url: image } } 
+            ] 
+          });
+        } else if (message) { 
+          messages.push({ role: 'user', content: message }); 
+        }
+
+        // Отправляем запрос в Groq API
+        // Используем ключ из переменной выше (GROQ_API_KEY)
+        const apiKey = GROQ_API_KEY || env.GROQ_API_KEY;
+        
+        if (!apiKey) {
+           throw new Error("API Key not found!");
+        }
+
+        const aiResponse = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: { 
+            'Content-Type': 'application/json', 
+            'Authorization': 'Bearer ' + apiKey 
+          },
+          body: JSON.stringify({ 
+            model, 
+            messages, 
+            max_tokens: 1024, 
+            temperature: 0.7 
+          })
+        });
+
+        const data = await aiResponse.json();
+        
+        if (data.choices && data.choices[0] && data.choices[0].message) {
+          return new Response(JSON.stringify({ reply: data.choices[0].message.content }), { 
+            headers: { 'Content-Type': 'application/json' } 
+          });
+        }
+        
+        return new Response(JSON.stringify({ 
+          error: (data.error && data.error.message) || 'Groq вернул ошибку' 
+        }), { headers: { 'Content-Type': 'application/json' } });
+
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), { 
+          headers: { 'Content-Type': 'application/json' } 
+        });
+      }
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }
+};
